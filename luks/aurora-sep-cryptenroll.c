@@ -23,6 +23,7 @@
 #include <json-c/json.h>
 #include <libcryptsetup.h>
 
+#include "sep-fde.h"
 #include "sep-seal.h"
 
 #define MAX_PASS 8192
@@ -170,6 +171,23 @@ static int is_sep_token(struct crypt_device *cd, int token)
 	       type && !strcmp(type, SEP_SEAL_TOKEN_TYPE);
 }
 
+/* A user's password or a recovery key: enrolled and removed by aurora-sep-fde. */
+static int is_password_token(struct crypt_device *cd, int token)
+{
+	struct json_object *o, *mode;
+	const char *json;
+	int r;
+
+	if (crypt_token_json_get(cd, token, &json) < 0)
+		return 0;
+	o = json_tokener_parse(json);
+	r = json_object_object_get_ex(o, "aurora_sep_mode", &mode) &&
+	    json_object_is_type(mode, json_type_string) &&
+	    !strcmp(json_object_get_string(mode), SEP_FDE_MODE);
+	json_object_put(o);
+	return r;
+}
+
 static int slot_is_sep(struct crypt_device *cd, int slot)
 {
 	int slots[64];
@@ -201,7 +219,7 @@ static int count_other_slots(struct crypt_device *cd)
 
 static int remove_sep(struct crypt_device *cd, int except_token)
 {
-	int slots[64], removed = 0, r;
+	int slots[64], removed = 0, kept = 0, r;
 
 	if (count_other_slots(cd) < 1) {
 		fprintf(stderr, "Refusing: no passphrase or recovery keyslot would remain.\n");
@@ -212,6 +230,10 @@ static int remove_sep(struct crypt_device *cd, int except_token)
 
 		if (t == except_token || !is_sep_token(cd, t))
 			continue;
+		if (is_password_token(cd, t)) {
+			kept++;
+			continue;
+		}
 		n = token_slots(cd, t, slots, 64);
 		for (int i = 0; i < n; i++) {
 			r = crypt_keyslot_destroy(cd, slots[i]);
@@ -231,6 +253,8 @@ static int remove_sep(struct crypt_device *cd, int except_token)
 	}
 	if (!removed)
 		info("No SEP enrolment found.\n");
+	if (kept)
+		info("Kept %d password or recovery key token(s): aurora-sep-fde manages them.\n", kept);
 	return 0;
 }
 

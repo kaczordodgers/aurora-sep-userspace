@@ -54,5 +54,27 @@ if $CS luksDump "$img" | grep -q 'aurora-sep'; then fail "token left after remov
 if $CS open --test-passphrase --token-only "$img" >/dev/null 2>&1; then fail "token-only open after remove"; else pass "no token unlock after remove"; fi
 if try $CS open --test-passphrase --key-file "$T/pass" "$img"; then pass "passphrase opens after remove"; else fail "passphrase after remove"; fi
 
+# Passwords and recovery keys of aurora-sep-fde on the same volume stay.
+export AURORA_SEP_TOKEN_DIR="$B" AURORA_SEP_FDE_MOCK="$T/mac" AURORA_SEP_FDE_CONF="$T/fde.conf" AURORA_SEP_FDE_VOLUMES="$T/fde-volumes"
+mkdir -p "$T/mac"
+printf 'user password' >"$T/pw"
+fde_opens() { "$B/aurora-sep-fde" test --password-file "$T/pw" "$img" >/dev/null 2>&1 &&
+	"$B/aurora-sep-fde" test --recovery-key-file "$T/rk" "$img" >/dev/null 2>&1; }
+rm -f "$img"; truncate -s 32M "$img"
+$CS0 luksFormat --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --luks2-metadata-size 64k "$img" "$T/pass"
+try "$B/aurora-sep-cryptenroll" -q --unlock-key-file="$T/pass" "$img" || fail "enroll 3"
+try "$B/aurora-sep-fde" enroll --uid 60400 --unlock-key-file "$T/pass" --password-file "$T/pw" "$img" || fail "password enrolment"
+try "$B/aurora-sep-fde" recovery --uid 60401 --sep-only --unlock-key-file "$T/pass" --recovery-key-file "$T/rk" "$img" || fail "recovery key"
+fde_opens || fail "password and recovery key before"
+try "$B/aurora-sep-cryptenroll" --wipe-slot=sep --unlock-key-file="$T/pass" "$img" || fail "re-enroll 3"
+if fde_opens; then pass "--wipe-slot=sep keeps the password and the recovery key"; else fail "--wipe-slot=sep removed the password or the recovery key"; fi
+try "$B/aurora-sep-cryptenroll" --remove "$img" || fail "--remove 3"
+if fde_opens; then pass "--remove keeps the password and the recovery key"; else fail "--remove removed the password or the recovery key"; fi
+# </dev/null: the password tokens that stay make cryptsetup ask for a PIN
+if $CS open --test-passphrase --token-only "$img" </dev/null >/dev/null 2>&1; then fail "machine token left after --remove"; else pass "--remove still removes the machine token"; fi
+try "$B/aurora-sep-cryptenroll" -q --unlock-key-file="$T/pass" "$img" || fail "enroll 4"
+$CS0 luksRemoveKey "$img" "$T/pass"
+if "$B/aurora-sep-cryptenroll" --remove "$img" >/dev/null 2>&1; then fail "--remove counted a SEP password as a way in without the SEP"; else pass "--remove still refuses when only SEP keyslots are left"; fi
+
 echo "test-luks: $fails failure(s)"
 [ "$fails" = 0 ]

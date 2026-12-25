@@ -30,10 +30,12 @@ Existing passphrase or key file that authorizes the enrolment. Without it the
 \fBPASSWORD\fR environment variable is used, else a prompt on the terminal.
 .TP
 .B \-\-wipe\-slot=sep
-After the new enrolment is proven, remove older SEP enrolments.
+After the new enrolment is proven, remove older SEP enrolments, as
+\fB\-\-remove\fR does.
 .TP
 .B \-\-remove
-Remove every SEP keyslot and token.
+Remove every SEP keyslot and token. Passwords and recovery keys enrolled with
+\fBaurora-sep-fde\fR stay.
 .TP
 .B \-\-test
 Unseal each SEP token and check that it opens its keyslot. Nothing is activated.
