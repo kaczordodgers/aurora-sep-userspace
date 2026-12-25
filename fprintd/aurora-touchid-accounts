@@ -7,21 +7,25 @@
 # them the uid and instance of the account they belong to. Removing an account
 # leaves both behind, and so does re-creating it. Run whenever /etc/passwd
 # changes (aurora-touchid-accounts.path) and at boot, this deletes through
-# fprintd the prints of every username whose account is gone, or whose
+# fprintd the prints of every username whose account was removed, or whose
 # account now has another uid than the one recorded.
 #
 # When fprintd cannot delete them (the reader is unavailable, or the enclave
 # refuses), the record gets a new instance and no uid, so that the prints
 # never verify again; the next run tries again.
 #
-# Only a username that the passwd database does not know at all (getent
-# status 2) counts as gone: a lookup that fails otherwise deletes nothing.
+# A username that getent does not find is not proof of a removed account:
+# getent exits with 2 as well while SSSD, LDAP or systemd-homed do not answer,
+# as at boot. So each run keeps a list of the accounts in /etc/passwd, and only
+# an account on the previous list that is now gone counts as removed. Prints of
+# any other unknown username are kept.
 
 set -u
 
-storage=${STATE_DIRECTORY:-/var/lib/fprint}
-storage=${storage%%:*}
+storage=${FPRINT_STORAGE:-/var/lib/fprint}
+list=${STATE_DIRECTORY:-/var/lib/aurora-touchid-accounts}/local-accounts
 status=0
+listed=yes
 
 invalidate() {
 	# $1: the account's storage directory. Keep the prints, bind them to
@@ -33,6 +37,14 @@ invalidate() {
 		{ rm -f "$tmp"; return 1; }
 }
 
+local_accounts() { getent -s files passwd | cut -d: -f1; }
+
+accounts=$(local_accounts)
+if [ -z "$accounts" ]; then
+	echo "Keeping all fingerprints: /etc/passwd lists no accounts" >&2
+	exit 1
+fi
+
 for dir in "$storage"/*/; do
 	[ -d "$dir" ] || continue
 	dir=${dir%/}
@@ -43,18 +55,23 @@ for dir in "$storage"/*/; do
 	lookup=$?
 	if [ "$lookup" -ne 0 ] && [ "$lookup" -ne 2 ]; then
 		echo "Keeping the prints of $user: looking up the account failed ($lookup)" >&2
+		listed=no
 		continue
 	fi
 	current=
 	[ "$lookup" -eq 0 ] && current=$(printf '%s\n' "$entry" | cut -d: -f3)
 
-	if [ -f "$record" ]; then
-		recorded=$(sed -n 's/^UID=//p' "$record" | head -n 1)
-		[ -n "$current" ] && [ "$current" = "$recorded" ] && continue
-	else
+	if [ -n "$current" ]; then
 		# Prints from before records existed: the account that holds the
-		# name now adopts them, so only a vanished account loses them.
-		[ -n "$current" ] && continue
+		# name now adopts them.
+		[ -f "$record" ] || continue
+		recorded=$(sed -n 's/^UID=//p' "$record" | head -n 1)
+		[ "$current" = "$recorded" ] && continue
+	elif ! grep -Fqx -e "$user" "$list" 2>/dev/null &&
+		! grep -qx 'UID=' "$record" 2>/dev/null; then
+		# Neither seen in /etc/passwd before, nor invalidated below.
+		echo "Keeping the prints of $user: the account is unknown, but was not removed from /etc/passwd" >&2
+		continue
 	fi
 
 	if fprintd-delete "$user" >/dev/null 2>&1; then
@@ -67,7 +84,21 @@ for dir in "$storage"/*/; do
 	else
 		echo "Could not delete or invalidate the fingerprints of the removed account $user" >&2
 		status=1
+		listed=no
 	fi
 done
+
+# Keep the previous list while a removal is unfinished, so that it is retried.
+[ "$listed" = yes ] || exit "$status"
+
+if ! tmp=$(mktemp "$list.XXXXXX") ||
+	! printf '%s\n' "$accounts" >"$tmp" || ! mv -f "$tmp" "$list"; then
+	rm -f "$tmp"
+	echo "Could not save the list of accounts in $list" >&2
+	exit 1
+fi
+
+# systemd does not report a change of /etc/passwd made while this ran.
+[ "$(local_accounts)" = "$accounts" ] || exec "$0"
 
 exit "$status"

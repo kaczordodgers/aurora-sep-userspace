@@ -60,6 +60,7 @@ jobs:
           python3 -m py_compile tests/fprintd.py
           python3 ../fprintd/test_account_gate.py src/device.c
           sh ../fprintd/test_touchid_accounts.sh ../fprintd/aurora-touchid-accounts
+          sudo sh ../fprintd/test_touchid_accounts_getent.sh ../fprintd/aurora-touchid-accounts
 
   luks-token:
     # Not in a container: Docker's seccomp profile blocks add_key/keyctl.

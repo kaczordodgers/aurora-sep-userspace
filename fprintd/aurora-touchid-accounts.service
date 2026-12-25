@@ -5,9 +5,12 @@ Documentation=file:///usr/libexec/aurora-touchid-accounts
 # fprintd keeps a removed account's prints under its username, where an
 # account created later with the same name would find them. Started by
 # aurora-touchid-accounts.path whenever /etc/passwd changes, and at boot.
+# Runs without stored prints too: a later removal is only recognised for an
+# account that an earlier run has seen in /etc/passwd.
 After=dbus.service
-ConditionDirectoryNotEmpty=/var/lib/fprint
 CollectMode=inactive-or-failed
+# At the default limit, a burst of new accounts would stop the .path unit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -17,7 +20,10 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/fprint
+# fprintd's storage, which fprintd may not have created yet.
+ReadWritePaths=-/var/lib/fprint
+StateDirectory=aurora-touchid-accounts
+StateDirectoryMode=0700
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

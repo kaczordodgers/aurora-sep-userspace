@@ -8,19 +8,21 @@ set -eu
 script=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/bin" "$work/storage"
+mkdir -p "$work/bin" "$work/storage" "$work/state"
 
-# The passwd database: alice 1001, carol 1004 (her record says 1003),
-# frank 1006; erin's lookup fails; everyone else is unknown.
-cat >"$work/bin/getent" <<'EOF'
+# The passwd database: $work/passwd stands in for /etc/passwd, $work/remote for
+# SSSD, LDAP or systemd-homed. While that file is missing, the source does not
+# answer, and getent exits with 2, as for a name that nobody knows. Looking up
+# erin fails in another way.
+cat >"$work/bin/getent" <<EOF
 #!/bin/sh
-case "$2" in
-alice) echo "alice:x:1001:1001::/home/alice:/bin/sh" ;;
-carol) echo "carol:x:1004:1004::/home/carol:/bin/sh" ;;
-frank) echo "frank:x:1006:1006::/home/frank:/bin/sh" ;;
-erin) exit 1 ;;
-*) exit 2 ;;
-esac
+if [ "\$1" = -s ]; then
+	[ "\$*" = "-s files passwd" ] || exit 1
+	cat "$work/passwd"
+	exit
+fi
+[ "\$2" != erin ] || exit 1
+cat "$work/passwd" "$work/remote" 2>/dev/null | grep "^\$2:" || exit 2
 EOF
 # Deleting dave's prints fails, as with the reader unavailable.
 cat >"$work/bin/fprintd-delete" <<EOF
@@ -40,25 +42,67 @@ account() {
 		"$2" >"$work/storage/$1/account"
 }
 
-account alice 1001
-account bob 1002
-account carol 1003
-account dave 1005
-account erin 1007
-account frank legacy
-account gina legacy
+passwd() {
+	# passwd FILE NAME:UID...: write the accounts of a source.
+	file=$work/$1
+	shift
+	for entry; do
+		echo "${entry%:*}:x:${entry#*:}:${entry#*:}::/home/${entry%:*}:/bin/sh"
+	done >"$file"
+}
 
-status=0
-PATH="$work/bin:$PATH" STATE_DIRECTORY="$work/storage:/unused" "$script" >"$work/out" 2>&1 || status=$?
+run() {
+	# run STATUS: run the script and check its exit status.
+	status=0
+	: >"$work/deleted"
+	PATH="$work/bin:$PATH" FPRINT_STORAGE="$work/storage" STATE_DIRECTORY="$work/state" \
+		"$script" >"$work/out" 2>&1 || status=$?
+	[ "$status" -eq "$1" ] || fail "exit status $status, expected $1"
+	deleted=$(sort "$work/deleted" | tr '\n' ' ')
+}
 
 fail() { echo "FAIL: $*"; cat "$work/out"; exit 1; }
 
-[ "$status" -eq 1 ] || fail "exit status $status, expected 1 for dave"
-deleted=$(sort "$work/deleted" | tr '\n' ' ')
-[ "$deleted" = "bob carol dave gina " ] || fail "deleted '$deleted'"
+account alice 1001
+account bob 1002
+account carol 1004
+account dave 1005
+account frank legacy
+account gina legacy
+account hans 5001
+account ida legacy
 
-# Live accounts, a failed lookup and adoptable prints are untouched.
-for user in alice erin frank; do
+# The first run, at boot: hans's and ida's source does not answer.
+passwd passwd alice:1001 bob:1002 carol:1004 dave:1005 frank:1006 gina:1008
+run 0
+[ -z "$deleted" ] || fail "deleted '$deleted' at boot"
+
+# It answers later, and is away again at the next boot.
+passwd remote hans:5001 ida:5002
+run 0
+[ -z "$deleted" ] || fail "deleted '$deleted' with every source there"
+rm "$work/remote"
+run 0
+[ -z "$deleted" ] || fail "deleted '$deleted' with a source away again"
+
+# An empty /etc/passwd removes nobody, and does not replace the list.
+mv "$work/passwd" "$work/passwd.away"
+: >"$work/passwd"
+run 1
+[ -z "$deleted" ] || fail "deleted '$deleted' without /etc/passwd"
+mv "$work/passwd.away" "$work/passwd"
+
+# bob, dave and gina are removed, carol is re-created with another uid. The
+# source of hans and ida still does not answer. While a lookup fails, the list
+# stays, and the next run finds the same accounts removed.
+account erin 1007
+passwd passwd alice:1001 carol:1014 frank:1006
+run 1
+[ "$deleted" = "bob carol dave gina " ] || fail "deleted '$deleted'"
+grep -qx bob "$work/state/local-accounts" || fail "a failed lookup replaced the list"
+
+# Live accounts, a failed lookup, a source that does not answer and adoptable prints are untouched.
+for user in alice erin frank hans ida; do
 	[ -f "$work/storage/$user/apple-sep/serial/7" ] || fail "$user lost a print"
 done
 grep -q '^UID=1001$' "$work/storage/alice/account" || fail "alice's record changed"
@@ -76,5 +120,25 @@ if grep -q '11111111-1111-4111-8111-111111111111' "$work/storage/dave/account"; 
 	fail "dave's record kept its instance"
 fi
 [ "$(stat -c %a "$work/storage/dave/account")" = 600 ] || fail "dave's record is not 0600"
+
+# dave left the list, and is still tried again.
+rm -r "$work/storage/erin"
+run 1
+[ "$deleted" = "dave " ] || fail "deleted '$deleted' at the retry"
+! grep -qx dave "$work/state/local-accounts" || fail "dave is still listed"
+run 1
+[ "$deleted" = "dave " ] || fail "deleted '$deleted' at the second retry"
+
+# An account created while the script runs is on the list afterwards.
+rm -r "$work/storage/dave"
+account carol 1004
+cat >"$work/bin/fprintd-delete" <<EOF
+#!/bin/sh
+echo "\$1" >>"$work/deleted"
+rm -rf "$work/storage/\$1/apple-sep"
+echo "judy:x:1009:1009::/home/judy:/bin/sh" >>"$work/passwd"
+EOF
+run 0
+grep -qx judy "$work/state/local-accounts" || fail "judy is not listed"
 
 echo "aurora-touchid-accounts: all checks passed"

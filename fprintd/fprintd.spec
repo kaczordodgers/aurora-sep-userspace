@@ -1,6 +1,6 @@
 Name:		fprintd
 Version:	1.94.5
-Release:	99%{?dist}.aurora5
+Release:	99%{?dist}.aurora6
 Summary:	D-Bus service for Fingerprint reader access
 
 # man page is GFDL-1.1-or-later
@@ -127,7 +127,11 @@ if [ -d /run/systemd/system ]; then
   if [ $1 -gt 1 ]; then
     systemctl --no-reload preset aurora-touchid-accounts.path aurora-touchid-accounts.service >/dev/null 2>&1 || :
   fi
+  # An upgrade must not run the new script under the old unit.
+  systemctl daemon-reload >/dev/null 2>&1 || :
   systemctl start aurora-touchid-accounts.path >/dev/null 2>&1 || :
+  # Its first run lists the accounts, so that it recognises a later removal.
+  systemctl --no-block start aurora-touchid-accounts.service >/dev/null 2>&1 || :
 fi
 
 %preun
@@ -169,6 +173,10 @@ fi
 %{_datadir}/dbus-1/interfaces/net.reactivated.Fprint.Manager.xml
 
 %changelog
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 1.94.5-99.aurora6
+- Delete fingerprints only for an account that was in /etc/passwd and is gone,
+  not for one whose source (SSSD, LDAP, systemd-homed) does not answer yet.
+
 * Thu Nov 26 2026 Dj <43033058+DjDeveloperr@users.noreply.github.com> - 1.94.5-99.aurora5
 - Bind Touch ID prints to the account they were enrolled for (uid and an
   instance GUID), so an account created later with the same username does

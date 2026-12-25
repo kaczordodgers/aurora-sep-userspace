@@ -59,17 +59,23 @@ fake passwd lookup and covers missing entries, lookup errors, invalid uid and
 name mismatch without a device operation.
 
 Touch ID prints belong to the account they were enrolled for, not just to its
-username. `fprintd/0005-bind-touch-id-prints-to-the-account-they-were-enrolled-for.patch`
+username.
+`fprintd/0005-bind-touch-id-prints-to-the-account-they-were-enrolled-for.patch`
 keeps `/var/lib/fprint/<user>/account`, which records the account's uid, an
 instance GUID and the instance each print was enrolled under. A print verifies
 and is listed only while the username's account has that uid and the print
 carries that instance, so an account created later under a removed account's
-name never gets its prints. `aurora-touchid-accounts`, run by
-`aurora-touchid-accounts.path` whenever `/etc/passwd` changes and at boot,
+name but with another uid never gets its prints. `aurora-touchid-accounts`, run
+by `aurora-touchid-accounts.path` whenever `/etc/passwd` changes and at boot,
 deletes the fingerprints of removed or re-created accounts through
-`fprintd-delete`. Prints it cannot delete get an invalidated record and never
-verify again. Prints from before this change are adopted, once, by the account
-that holds their username.
+`fprintd-delete`. An account counts as removed when an earlier run saw it in
+`/etc/passwd` (`/var/lib/aurora-touchid-accounts/local-accounts`) and it is
+gone now. Prints of any other unknown username are kept, because SSSD, LDAP or
+systemd-homed may just not answer yet. So when such an account is removed, run
+`fprintd-delete` for it first: otherwise a later account with the same name and
+uid gets its prints. Prints it cannot delete get an invalidated record and
+never verify again. Prints from before account records are adopted, once, by
+the account that holds their username.
 
 The enclave holds three fingerprints for all accounts together.
 `fprintd/0006-let-an-account-enrol-one-touch-id-finger-without-an-administrator.patch`
