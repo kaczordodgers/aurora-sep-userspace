@@ -126,7 +126,8 @@ class RearmTest(unittest.TestCase):
         self.rig = Rig(self.tmpdir.name)
         self.module = f'-auth optional {MODULE} socket={self.rig.sock}'
         self.rig.stack('client', self.module)
-        for name in ('gdm-password', 'login', 'su', 'sudo', 'polkit-1', 'sshd'):
+        for name in ('gdm-password', 'omarchy-login', 'login', 'greetd', 'su', 'sudo',
+                     'polkit-1', 'sshd'):
             self.rig.stack(name, self.module)
 
     def tearDown(self):
@@ -215,21 +216,23 @@ class RearmTest(unittest.TestCase):
         # the boot's wait is the machine's, so it arms (sep-userspace#47).
         self.rig.env['AURORA_REARM_TEST_PEER'] = '0'
         self.drop_prints()
-        for service in ('gdm-password', 'login'):
+        for service in ('gdm-password', 'omarchy-login', 'login'):
             self.rig.lock('required')
             self.assertEqual(self.rig.authenticate(service, 'right'), PAM_SUCCESS)
             self.assertEqual(self.rig.state(), 'boot-wait-ended', service)
 
     def test_other_services_without_prints_keep_the_wait(self):
         # su, sudo and polkit can be started from an ssh shell; sshd and a
-        # named remote host are remote. None arms for an account without prints.
+        # named remote host are remote; greetd's socket can belong to an ordinary
+        # account. None arms for an account without prints.
         self.rig.env['AURORA_REARM_TEST_PEER'] = '0'
         self.drop_prints()
         self.rig.lock('required')
-        for service in ('su', 'sudo', 'polkit-1', 'sshd', 'client'):
+        for service in ('greetd', 'su', 'sudo', 'polkit-1', 'sshd', 'client'):
             self.assertEqual(self.rig.authenticate(service, 'right'), PAM_SUCCESS)
             self.assertEqual(self.rig.state(), 'required', service)
         self.assertEqual(self.rig.authenticate('gdm-password', 'right', rhost='192.0.2.7'), PAM_SUCCESS)
+        self.assertEqual(self.rig.authenticate('omarchy-login', 'right', rhost='192.0.2.7'), PAM_SUCCESS)
         self.assertEqual(self.rig.authenticate('login', 'right', rhost='192.0.2.7'), PAM_SUCCESS)
         self.assertEqual(self.rig.state(), 'required')
 

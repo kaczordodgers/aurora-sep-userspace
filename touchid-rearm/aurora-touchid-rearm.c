@@ -385,12 +385,16 @@ static int has_prints(const char *user)
  * GDM sets PAM_RHOST for every display that is not local (XDMCP, GNOME
  * Remote Desktop's remote login). LightDM is left out: its VNC and XDMCP
  * logins were not checked for PAM_RHOST.
+ * omarchy-login is the service of Omarchy's login screen, which greetd runs
+ * on VT 1 as the system user "greeter". The plain greetd service is left out:
+ * greetd gives its socket to the user of its default session, and where that
+ * is an ordinary account, it can log in through greetd from an ssh shell.
  * su, sudo and polkit are left out on purpose: a user can start those from
  * an ssh shell, inside cgroups and scopes the user names, with nothing the
  * helper could trust to tell them from a local terminal.
  */
 static const char *const login_services[] = {
-	"gdm-password", "sddm", "plasmalogin", "login", NULL,
+	"gdm-password", "sddm", "plasmalogin", "omarchy-login", "login", NULL,
 };
 
 /*

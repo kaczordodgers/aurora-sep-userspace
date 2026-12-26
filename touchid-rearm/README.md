@@ -86,9 +86,12 @@ takes all of:
 
 - a login at this machine's screen or console: a root caller whose PAM
   service is a display manager's password service (`gdm-password`, which
-  GNOME's lock screen uses too, `sddm`, `plasmalogin`) or `login`, with no
+  GNOME's lock screen uses too, `sddm`, `plasmalogin`, or `omarchy-login`,
+  Omarchy's login screen on greetd) or `login`, with no
   remote host (PAM_RHOST; GDM sets it for XDMCP and GNOME Remote Desktop's
-  remote login). pam_aurora_touchid sends the service and
+  remote login). Plain `greetd` does not count: greetd's socket can belong
+  to an ordinary account, which could use it from an ssh shell.
+  pam_aurora_touchid sends the service and
   whether a remote host was named (`service=`, `host=local|remote`); older
   modules send neither, which counts as remote. `su`, `sudo` and polkit
   prompts do not count: a user can start them from an ssh shell, and
